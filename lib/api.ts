@@ -7,7 +7,7 @@
 //   /wp-json/app/v2/get-user-profile-next       (user profile by id or username)
 //   /wp-json/app/v2/get-user-posts              (paged user posts)
 //   /wp-json/app/v1/club-details/{id}           (club details)
-//   /wp-json/app/v2/guess/today                 (today's Guess the car)
+//   /wp-json/app/v2/guess/today[?date=]         (Guess the car, any past day)
 
 const API_ROOT = "https://www.carevents.com/uk/wp-json/app";
 const API_V1 = `${API_ROOT}/v1`;
@@ -915,7 +915,11 @@ export type ApiGuessGame = {
 };
 
 /**
- * Today's game, or null when none is scheduled.
+ * One day's game, or null when none was scheduled for it.
+ *
+ * [date] is YYYY-MM-DD; omit it for today. The server refuses a future
+ * date by answering with today instead, so a hand-edited URL cannot
+ * read tomorrow's puzzle the night before.
  *
  * Unauthenticated: /guess/today answers anybody, and personalises only
  * the `my_choice` / `my_correct` fields, which stay null without a token.
@@ -924,16 +928,20 @@ export type ApiGuessGame = {
  * Revalidated every minute rather than cached for the day, because the
  * page changes character at 7pm: the puzzle becomes a reveal. A build
  * -time snapshot would still be showing the question hours after the
- * answer was out.
+ * answer was out. A past day is settled and could be cached for ever,
+ * but one rule is easier to be right about than two.
  */
-export async function getGuessToday(): Promise<ApiGuessGame | null> {
+export async function getGuessGame(
+  date?: string
+): Promise<ApiGuessGame | null> {
   try {
-    const res = await fetch(`${API_V2}/guess/today`, {
+    const query = date ? `?${new URLSearchParams({ date }).toString()}` : "";
+    const res = await fetch(`${API_V2}/guess/today${query}`, {
       headers: { "Content-Type": "application/json" },
       next: { revalidate: 60 },
     });
     if (!res.ok) {
-      console.error(`[getGuessToday] HTTP ${res.status}`);
+      console.error(`[getGuessGame] HTTP ${res.status} for ${date ?? "today"}`);
       return null;
     }
     const body = (await res.json()) as {
@@ -945,11 +953,45 @@ export async function getGuessToday(): Promise<ApiGuessGame | null> {
     if (!body?.success || !body.game || typeof body.game !== "object") {
       return null;
     }
+
+    // The server answers a future or malformed date with TODAY rather
+    // than an error, so a URL asking for one would otherwise render
+    // today's puzzle under yesterday's heading. Checked here, where the
+    // question was asked.
+    if (date && body.game.date !== date) return null;
+
     return body.game;
   } catch (err) {
-    console.error("[getGuessToday] fetch error:", err);
+    console.error("[getGuessGame] fetch error:", err);
     return null;
   }
+}
+
+/** True for a well-formed YYYY-MM-DD that is a real calendar day. */
+export function isGuessDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+
+  const [y, m, d] = value.split("-").map(Number);
+  const date = new Date(y, m - 1, d);
+
+  // The round trip is what rejects 2026-02-31, which the Date
+  // constructor accepts and rolls forward into March.
+  return (
+    date.getFullYear() === y &&
+    date.getMonth() === m - 1 &&
+    date.getDate() === d
+  );
+}
+
+/** "1 Nov" — the short form the app's card header uses. */
+export function guessShortDate(date: string): string {
+  const [y, m, d] = date.split("-").map((n) => Number(n));
+  if (!y || !m || !d) return date;
+
+  return new Date(y, m - 1, d).toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+  });
 }
 
 /** "Saturday 1 November", from the game's own YYYY-MM-DD. */
