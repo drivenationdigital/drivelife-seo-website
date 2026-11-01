@@ -7,6 +7,7 @@
 //   /wp-json/app/v2/get-user-profile-next       (user profile by id or username)
 //   /wp-json/app/v2/get-user-posts              (paged user posts)
 //   /wp-json/app/v1/club-details/{id}           (club details)
+//   /wp-json/app/v2/guess/today                 (today's Guess the car)
 
 const API_ROOT = "https://www.carevents.com/uk/wp-json/app";
 const API_V1 = `${API_ROOT}/v1`;
@@ -885,4 +886,98 @@ export function extractImageUrl(value: unknown): string | null {
     if (typeof url === "string" && url) return url;
   }
   return null;
+}
+
+// =====================================================================
+// Guess the car
+// =====================================================================
+
+export type ApiGuessGame = {
+  id: number;
+  /** YYYY-MM-DD, in the site's timezone rather than the viewer's. */
+  date: string;
+  /** The cropped photograph people guess from. */
+  image: string;
+  options: string[];
+  opens_at: string;
+  closes_at: string;
+  is_open: boolean;
+  is_closed: boolean;
+  points: number;
+
+  // Only present once the game has closed. The API withholds both until
+  // then — the clear photograph IS the answer, so sending it early would
+  // make the game solvable from the network tab. Nothing here can leak
+  // them early, because nothing here is sent.
+  answer?: string;
+  answer_index?: number;
+  reveal_image?: string;
+};
+
+/**
+ * Today's game, or null when none is scheduled.
+ *
+ * Unauthenticated: /guess/today answers anybody, and personalises only
+ * the `my_choice` / `my_correct` fields, which stay null without a token.
+ * That is exactly right for a shared link — the visitor is a stranger.
+ *
+ * Revalidated every minute rather than cached for the day, because the
+ * page changes character at 7pm: the puzzle becomes a reveal. A build
+ * -time snapshot would still be showing the question hours after the
+ * answer was out.
+ */
+export async function getGuessToday(): Promise<ApiGuessGame | null> {
+  try {
+    const res = await fetch(`${API_V2}/guess/today`, {
+      headers: { "Content-Type": "application/json" },
+      next: { revalidate: 60 },
+    });
+    if (!res.ok) {
+      console.error(`[getGuessToday] HTTP ${res.status}`);
+      return null;
+    }
+    const body = (await res.json()) as {
+      success?: boolean;
+      game?: ApiGuessGame | null;
+    };
+    // A day with no game scheduled is a real state, not an error: the
+    // endpoint answers 200 with game: null.
+    if (!body?.success || !body.game || typeof body.game !== "object") {
+      return null;
+    }
+    return body.game;
+  } catch (err) {
+    console.error("[getGuessToday] fetch error:", err);
+    return null;
+  }
+}
+
+/** "Saturday 1 November", from the game's own YYYY-MM-DD. */
+export function guessDateLabel(date: string): string {
+  // Parsed as parts, not via Date(string): "2026-11-01" is read as UTC
+  // midnight, which in any timezone behind UTC prints as October 31st.
+  const [y, m, d] = date.split("-").map((n) => Number(n));
+  if (!y || !m || !d) return "";
+
+  return new Date(y, m - 1, d).toLocaleDateString("en-GB", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  });
+}
+
+/** "7pm", "7:30pm" — the closing time, in the form a sentence wants. */
+export function guessCloseLabel(closesAt: string): string | null {
+  // "2026-11-01 19:00:00", space-separated and in site time. Split
+  // rather than parsed, for the same reason as above.
+  const time = closesAt.split(" ")[1];
+  if (!time) return null;
+
+  const [hRaw, mRaw] = time.split(":").map((n) => Number(n));
+  if (Number.isNaN(hRaw)) return null;
+
+  const suffix = hRaw >= 12 ? "pm" : "am";
+  const hour = hRaw % 12 === 0 ? 12 : hRaw % 12;
+
+  return mRaw ? `${hour}:${String(mRaw).padStart(2, "0")}${suffix}` : `${hour}${suffix}`;
 }
