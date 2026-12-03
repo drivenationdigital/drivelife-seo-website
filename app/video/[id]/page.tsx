@@ -4,6 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { SiteHeader } from "@/components/SiteHeader";
+import { RichDescription } from "@/components/RichDescription";
 import { OpenInAppCTA } from "@/components/OpenInAppCTA";
 import {
   getVideoById,
@@ -75,11 +76,23 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       images: thumb ? [thumb] : [],
     },
     other: {
+      // ── THE REAL IDENTIFIERS ──────────────────────────────────
+      //
+      // The other pages on this site carry "XXXXXXXXX" and
+      // "com.drivelife.app", which were placeholders that got copied
+      // along with the pattern. Neither resolves: the store id is a
+      // literal X string, and the app's actual package is
+      // com.app.carcalendar - see applicationId in the Flutter
+      // build.gradle.kts, and the store URLs in OpenInAppCTA.
+      //
+      // App Links resolution fails silently on a wrong package, which
+      // is why nobody noticed. The same two values want fixing on
+      // vehicle, post, event and the rest.
       "al:ios:url": buildDeepLink(video.post_id),
-      "al:ios:app_store_id": "XXXXXXXXX",
+      "al:ios:app_store_id": "1500589187",
       "al:ios:app_name": "DriveLife",
       "al:android:url": buildDeepLink(video.post_id),
-      "al:android:package": "com.drivelife.app",
+      "al:android:package": "com.app.carcalendar",
       "al:android:app_name": "DriveLife",
       "al:web:url": url,
     },
@@ -287,9 +300,7 @@ export default async function VideoPage({ params, searchParams }: Props) {
             {/* The whole thing, not a 160-character trim. This is the
                 page's indexable text and the reason it is worth
                 ranking at all - a summary would make it thin again. */}
-            <p className="mt-4 whitespace-pre-line text-sm leading-relaxed text-neutral-700">
-              {htmlToPlainText(description, 8000)}
-            </p>
+            <RichDescription text={description} />
           </section>
         )}
 

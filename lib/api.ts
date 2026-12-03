@@ -1023,6 +1023,58 @@ export function authorDisplayName(post: ApiPost): string {
   return `@${post.username}`;
 }
 
+/**
+ * The same text, but still in the shape the writer gave it.
+ *
+ * ── WHY THIS IS NOT htmlToPlainText ─────────────────────────────────
+ *
+ * That one collapses every run of whitespace into a single space,
+ * newlines included, which is exactly right for a meta description and
+ * exactly wrong for body text. A YouTube description is a list - of
+ * sponsors, links, chapters - and flattening it produces one
+ * four-hundred-word paragraph.
+ *
+ * So this collapses runs of SPACES and tabs, and leaves the line
+ * breaks alone. Three or more blank lines become one, because people
+ * pad the bottom of a description with them.
+ */
+export function descriptionLines(html: string): string[] {
+  if (!html) return [];
+
+  const decoded = html
+    // <br> is a line break, not a space. Done before tags are stripped
+    // or it becomes one.
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/p>/gi, "\n\n")
+    .replace(/<[^>]+>/g, " ")
+    // The entities a WordPress editor actually emits. &amp; last, so
+    // an "&amp;lt;" cannot be decoded twice into a tag.
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#0?39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&amp;/gi, "&")
+    .replace(/\r\n?/g, "\n");
+
+  const lines = decoded
+    .split("\n")
+    .map((line) => line.replace(/[^\S\n]+/g, " ").trim());
+
+  // Trim blank lines off both ends, then cap any run inside at one.
+  while (lines.length > 0 && lines[0] === "") lines.shift();
+  while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+
+  const out: string[] = [];
+
+  for (const line of lines) {
+    if (line === "" && out[out.length - 1] === "") continue;
+    out.push(line);
+  }
+
+  return out;
+}
+
 export function htmlToPlainText(html: string, maxLen = 160): string {
   const plain = html
     .replace(/<[^>]+>/g, " ")
