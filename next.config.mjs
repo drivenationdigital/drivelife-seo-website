@@ -24,6 +24,22 @@ const nextConfig = {
         hostname: 'videodelivery.net',
         pathname: '/*/thumbnails/**',
       },
+      // YouTube stills. Scoped to /vi/ - the thumbnail path - for the
+      // same reason the Stream hosts above are scoped: an unscoped
+      // host entry turns the image optimiser into an open proxy for
+      // anything that host will serve.
+      {
+        protocol: 'https',
+        hostname: 'i.ytimg.com',
+        pathname: '/vi/**',
+      },
+      // Channel avatars. Not scoped, because the path is an opaque
+      // hash with no stable prefix - and this host serves images and
+      // nothing else.
+      {
+        protocol: 'https',
+        hostname: 'yt3.ggpht.com',
+      },
     ],
   },
   async redirects() {

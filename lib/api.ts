@@ -664,6 +664,164 @@ export function formatVenueEventStart(startDate: string): string | null {
 }
 
 // =====================================================================
+// Videos
+// =====================================================================
+
+export type ApiVideo = {
+  post_id: number;
+  wp_post_id?: number;
+  title: string;
+  description?: string;
+  youtube_id?: string;
+  video_url?: string;
+  thumbnail_url?: string;
+  duration?: number;
+  published_at?: string | null;
+  source?: string;
+  state?: string;
+  is_short?: boolean;
+  is_podcast?: boolean;
+  view_count?: number;
+  like_count?: number;
+  author_name?: string;
+  author_avatar?: string;
+  creator_id?: number;
+  creator_channel_url?: string;
+};
+
+/**
+ * One video, by the id the app shares.
+ *
+ * The listing endpoint filters on `ids`, so there is no per-video route
+ * to call - which is why this asks for a list of one and takes the
+ * first row. If the id does not exist the list comes back empty, and an
+ * empty list is the only "not found" this API gives.
+ *
+ * The id is the SOCIAL id (ce_videos.id + 900000000), not the WordPress
+ * post id. Both are in the payload and they are easy to mix up; the one
+ * in the share link, and therefore in our URL, is post_id.
+ */
+export async function getVideoById(id: string): Promise<ApiVideo | null> {
+  try {
+    const params = new URLSearchParams({ ids: id, limit: "1" });
+    const url = `${API_V2}/videos?${params.toString()}`;
+    const res = await fetch(url, {
+      headers: { "Content-Type": "application/json" },
+      next: { revalidate: 300 },
+    });
+    if (!res.ok) {
+      console.error(`[getVideoById] HTTP ${res.status} for id=${id}`);
+      return null;
+    }
+    const body = (await res.json()) as { data?: unknown };
+    const rows = Array.isArray(body?.data) ? body.data : [];
+    const video = rows[0] as ApiVideo | undefined;
+    if (!video || typeof video !== "object" || !("post_id" in video)) {
+      return null;
+    }
+    return video;
+  } catch (err) {
+    console.error("[getVideoById] fetch error:", err);
+    return null;
+  }
+}
+
+export type VideoChapter = {
+  startSeconds: number;
+  title: string;
+};
+
+/**
+ * Only lines that BEGIN with a time, which is the rule YouTube itself
+ * applies. See lib/utils/video_chapters.dart in the app - this is a
+ * deliberate port of it, and the two have to agree or a chapter list
+ * appears in one place and not the other.
+ */
+const CHAPTER_LINE =
+  /^[\s\-\u2013\u2014\u2022*]*[([]?(\d{1,2}):([0-5]\d)(?::([0-5]\d))?[)\]]?[\s\-\u2013\u2014:|]*(.*)$/;
+
+/**
+ * The chapters a description describes, or nothing.
+ *
+ * ── WHY IT REFUSES SO MUCH ──────────────────────────────────────────
+ *
+ * A car channel's description is full of numbers that look like times:
+ * lap times, quarter miles, "1:23 around the Nordschleife". A parser
+ * loose enough to catch every chapter catches those too, and a chapter
+ * list made of lap times sends somebody to the wrong part of a video
+ * with no way of telling it is wrong.
+ *
+ * So: at least two, strictly ascending, inside the video's length, and
+ * every one needs a title. A missing chapter list is a feature nobody
+ * notices. A wrong one is worse than none.
+ */
+export function parseChapters(
+  description: string,
+  durationSeconds: number,
+): VideoChapter[] {
+  if (!description) return [];
+
+  const found: VideoChapter[] = [];
+
+  for (const raw of description.split("\n")) {
+    const match = CHAPTER_LINE.exec(raw.trim());
+    if (!match) continue;
+
+    // Two groups of digits is m:ss, three is h:mm:ss. The hour is the
+    // FIRST group when there are three, so the shape decides how it is
+    // read rather than the position.
+    const a = Number(match[1]);
+    const b = Number(match[2]);
+    const c = match[3];
+
+    const seconds =
+      c === undefined ? a * 60 + b : a * 3600 + b * 60 + Number(c);
+
+    const title = (match[4] ?? "").trim();
+    if (!title) continue;
+
+    found.push({ startSeconds: seconds, title });
+  }
+
+  if (found.length < 2) return [];
+
+  for (let i = 1; i < found.length; i++) {
+    if (found[i].startSeconds <= found[i - 1].startSeconds) return [];
+  }
+
+  // Only when the length is known. A video still processing reports
+  // zero, and rejecting its chapters would answer a question nobody
+  // asked.
+  if (durationSeconds > 0 && found[found.length - 1].startSeconds >= durationSeconds) {
+    return [];
+  }
+
+  return found;
+}
+
+/** 83 -> "1:23", 3723 -> "1:02:03". */
+export function formatTimestamp(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+
+  return h > 0 ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`;
+}
+
+/** "PT1H2M3S" - the duration format schema.org asks for. */
+export function isoDuration(seconds: number): string | undefined {
+  if (!seconds || seconds <= 0) return undefined;
+  const s = Math.floor(seconds);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+
+  return `PT${h > 0 ? `${h}H` : ""}${m > 0 ? `${m}M` : ""}${sec > 0 ? `${sec}S` : ""}`;
+}
+
+// =====================================================================
 // User profile + user posts
 // =====================================================================
 
