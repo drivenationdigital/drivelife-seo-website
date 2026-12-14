@@ -586,22 +586,61 @@ export type ApiVehicleOwner = {
 // the app has just been through a round of work to keep registrations away
 // from people who are not the owner. It is not typed here so it cannot be
 // rendered here by accident.
+export type ApiVehiclePhoto = {
+  id?: string | number;
+  image?: string | null;
+  url?: string | null;
+  is_cover?: boolean;
+};
+
 export type ApiVehicle = {
   id: string | number;
   owner_id?: string | number;
   make?: string | null;
   model?: string | null;
+  variant?: string | null;
   year?: string | number | null;
   colour?: string | null;
   cover_photo?: string | null;
+  /** Not in the payload today; short_description is. Both are read. */
   description?: string | null;
+  short_description?: string | null;
   vehicle_bhp?: number;
   vehicle_062?: number;
   vehicle_top_speed?: number;
   mods_count?: number;
+  /** '2' is a dream car. See isDreamVehicle. */
+  primary_car?: string | number | null;
+  likes?: number;
+  /** Every photograph, cover first and flagged. */
+  gallery?: ApiVehiclePhoto[] | null;
   status?: string;
   owner?: ApiVehicleOwner | null;
 };
+
+/** One upgrade, as get-vehicle-mods returns it. */
+export type ApiVehicleMod = {
+  id: string | number;
+  /** The area, as free text: the app has stored several lists into it. */
+  mod_type?: string | null;
+  title?: string | null;
+  description?: string | null;
+  bhp_gain?: string | number | null;
+  fitted_at?: string | null;
+  is_factory?: string | number | null;
+  image?: string | null;
+  thumbnail?: string | null;
+};
+
+/**
+ * A car somebody wants rather than one they have.
+ *
+ * primary_car === '2', the same reading the app sorts its Dream shelf
+ * by. It gets a different page: no upgrades, 0-62 in their place.
+ */
+export function isDreamVehicle(vehicle: ApiVehicle): boolean {
+  return String(vehicle.primary_car ?? "").trim() === "2";
+}
 
 export async function getVehicleById(id: string): Promise<ApiVehicle | null> {
   try {
@@ -625,6 +664,34 @@ export async function getVehicleById(id: string): Promise<ApiVehicle | null> {
   } catch (err) {
     console.error("[getVehicleById] fetch error:", err);
     return null;
+  }
+}
+
+/**
+ * The upgrades fitted to a vehicle, newest list first.
+ *
+ * Unauthenticated, like get-garage: this is the build sheet anybody
+ * sees on the car's page in the app. An empty list is the normal
+ * answer, and a failure is treated as one - the section simply does
+ * not draw.
+ */
+export async function getVehicleMods(id: string): Promise<ApiVehicleMod[]> {
+  try {
+    const params = new URLSearchParams({ garage_id: id });
+    const url = `${API_V2}/get-vehicle-mods?${params.toString()}`;
+    const res = await fetch(url, {
+      headers: { "Content-Type": "application/json" },
+      next: { revalidate: 60 },
+    });
+    if (!res.ok) {
+      console.error(`[getVehicleMods] HTTP ${res.status} for id=${id}`);
+      return [];
+    }
+    const body = (await res.json()) as { mods?: ApiVehicleMod[] };
+    return Array.isArray(body?.mods) ? body.mods : [];
+  } catch (err) {
+    console.error("[getVehicleMods] fetch error:", err);
+    return [];
   }
 }
 
